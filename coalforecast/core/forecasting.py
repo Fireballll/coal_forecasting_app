@@ -553,3 +553,150 @@ def scenario_forecast(
             roll3_med = float(np.median([roll3_med, lag1, lag2]))
 
     return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
+# Global model — fit once, reuse for per-mine on-click forecasts
+# ---------------------------------------------------------------------------
+
+def build_global_model(random_state: int = 42) -> tuple:
+    """
+    Fit GBR on 2010-2021 panel.  Returns (gbr, panel, plan, feat).
+    Call once at app startup; pass the result to forecast_mine().
+    """
+    panel = build_panel()
+    plan  = annual_plan()
+    feat  = _build_features(panel, plan)
+
+    train = feat[(feat["year"] >= 2010) & (feat["year"] <= 2021)]
+    train = train.dropna(subset=FEATURE_COLS + [TARGET_COL])
+
+    gbr = GradientBoostingRegressor(
+        n_estimators=200, max_depth=4,
+        learning_rate=0.05, subsample=0.8,
+        random_state=random_state,
+    )
+    gbr.fit(train[FEATURE_COLS].values, train[TARGET_COL].values)
+    return gbr, panel, plan, feat
+
+
+def forecast_mine(
+    mine_name: str,
+    gbr,
+    panel: pd.DataFrame,
+    plan: pd.DataFrame,
+    feat: pd.DataFrame,
+    horizon: int = 5,
+) -> dict:
+    """
+    Forecast a single mine using a pre-fitted global GBR.
+
+    Returns a result dict:
+      "history":      DataFrame[year, actual]
+      "forecast":     DataFrame[year, predicted, lower, upper]
+      "mine_name":    str (display name)
+      "years_of_data": int
+      "warning":      str or None
+    Or on failure:
+      "error":        str
+
+    Rules:
+    - Last known year is capped at 2021 (2022 is January only — incomplete).
+    - Uncertainty widens with horizon: spread ∝ sqrt(h) × base_std,
+      where base_std = std of training residuals for this mine (or panel-wide
+      if mine has < 3 training points).
+    - If mine has < 3 years of data: returns {"error": "insufficient data"}.
+    """
+    from .data_cleaning import normalise_mine_name
+
+    mine_key = normalise_mine_name(mine_name)
+
+    # Historical data for this mine (2010-2021)
+    grp = (
+        panel[(panel["mine_key"] == mine_key) & (panel["year"] <= 2021)]
+        .sort_values("year")
+        .dropna(subset=["production_t"])
+    )
+
+    # Fallback: try partial match on display name
+    if len(grp) == 0:
+        matches = panel[panel["mine"].str.contains(mine_name, case=False, na=False)]
+        if len(matches) > 0:
+            mine_key = matches.iloc[0]["mine_key"]
+            grp = (
+                panel[(panel["mine_key"] == mine_key) & (panel["year"] <= 2021)]
+                .sort_values("year")
+                .dropna(subset=["production_t"])
+            )
+
+    n_years = len(grp)
+    if n_years < 3:
+        return {"error": "insufficient data"}
+
+    warning = "Мало даних — прогноз орієнтовний" if n_years < 5 else None
+
+    history_df = grp[["year", "production_t"]].rename(columns={"production_t": "actual"}).copy()
+
+    # Residuals for this mine on the training feature set (for interval width)
+    mine_feat = feat[(feat["mine_key"] == mine_key) & (feat["year"] <= 2021)]
+    mine_feat = mine_feat.dropna(subset=FEATURE_COLS + [TARGET_COL])
+
+    if len(mine_feat) >= 2:
+        resids = mine_feat[TARGET_COL].values - gbr.predict(mine_feat[FEATURE_COLS].values)
+        base_std = float(np.std(resids)) if len(resids) > 1 else float(
+            np.std(feat.dropna(subset=FEATURE_COLS + [TARGET_COL])[TARGET_COL].values -
+                   gbr.predict(feat.dropna(subset=FEATURE_COLS + [TARGET_COL])[FEATURE_COLS].values))
+        )
+    else:
+        # Fall back to panel-wide residual std
+        valid_feat = feat.dropna(subset=FEATURE_COLS + [TARGET_COL])
+        resids = valid_feat[TARGET_COL].values - gbr.predict(valid_feat[FEATURE_COLS].values)
+        base_std = float(np.std(resids))
+
+    base_std = max(base_std, 1.0)  # floor to avoid zero-width band
+
+    # Seed lags from the last known actuals
+    prod_hist = grp["production_t"].values
+    last_year = int(grp["year"].iloc[-1])
+    last_row  = grp.iloc[-1]
+    occ_code  = float(last_row.get("occupied_code", 0))
+
+    lag1      = float(prod_hist[-1])
+    lag2      = float(prod_hist[-2]) if len(prod_hist) >= 2 else lag1
+    roll3_med = float(np.median(prod_hist[-3:]))
+
+    forecast_rows = []
+    for h in range(1, horizon + 1):
+        forecast_year = last_year + h
+        lag1_diff     = lag1 - lag2
+        X = np.array([[lag1, lag2, lag1_diff, roll3_med, roll3_med, occ_code, forecast_year]])
+        pred  = float(max(gbr.predict(X)[0], 0.0))
+
+        # Interval widens with sqrt(h) — captures compounding uncertainty
+        spread = base_std * np.sqrt(h)
+        lower  = max(pred - 1.645 * spread, 0.0)   # ~90 % interval one-sided
+        upper  = pred + 1.645 * spread
+
+        forecast_rows.append({
+            "year":      forecast_year,
+            "predicted": pred,
+            "lower":     lower,
+            "upper":     upper,
+        })
+
+        lag2      = lag1
+        lag1      = pred
+        roll3_med = float(np.median([roll3_med, lag1, lag2]))
+
+    forecast_df = pd.DataFrame(forecast_rows)
+
+    # Display name — prefer the raw "mine" column value
+    display_name = str(grp["mine"].iloc[-1]) if "mine" in grp.columns else mine_name
+
+    return {
+        "history":      history_df,
+        "forecast":     forecast_df,
+        "mine_name":    display_name,
+        "years_of_data": n_years,
+        "warning":      warning,
+    }

@@ -30,16 +30,21 @@ def panel_summary() -> dict:
     n_mines      = ts["mine_key"].nunique()
     years        = sorted(ts["year"].unique().tolist())
     n_rows       = len(ts)
-    # Count rows in TS itself that lack lat (coordinate missing at row level)
-    no_coords    = int(ts["lat"].isna().sum())
+    # Unique mines that never have a lat value across all their rows
+    no_coords_mines = int(
+        ts.groupby("mine_key")["lat"]
+        .apply(lambda x: x.notna().any())
+        .eq(False)
+        .sum()
+    )
     occ_counts   = panel.drop_duplicates("mine_key")["occupied"].value_counts().to_dict()
 
     return {
-        "n_mines":    n_mines,
-        "years":      years,
-        "n_rows":     n_rows,
-        "no_coords":  no_coords,
-        "occupation": occ_counts,
+        "n_mines":        n_mines,
+        "years":          years,
+        "n_rows":         n_rows,
+        "no_coords":      no_coords_mines,   # unique mines without any coordinates
+        "occupation":     occ_counts,
     }
 
 

@@ -10,13 +10,14 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import dash
-from dash import dcc, html, Input, Output, dash_table
+from dash import dcc, html, Input, Output, dash_table, no_update, ctx
 
 # Core imports — presentation layer only uses these public APIs
 import sys
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent.parent))
 
 from coalforecast.core import eda, forecasting
+from coalforecast.core.data_cleaning import build_panel, normalise_mine_name as _norm_mine
 from coalforecast.core.eda import (
     panel_summary, cross_sheet_consistency, max_discrepancy,
     eia_compatibility_verdict, history_summary, annual_totals,
@@ -25,6 +26,7 @@ from coalforecast.core.eda import (
 from coalforecast.core.forecasting import (
     rolling_origin_eval, eval_summary, naive_eval,
     hierarchical_comparison, scenario_forecast,
+    build_global_model, forecast_mine,
 )
 
 # ---------------------------------------------------------------------------
@@ -44,6 +46,12 @@ _totals    = annual_totals()
 _totals_eia = annual_totals_with_eia()
 print("[startup] Map + forecast overlay...")
 _map_fc    = map_forecast_data(min_years=10)
+print("[startup] Building panel for map (occupation coloring)...")
+_panel_map = build_panel()
+_panel_map = _panel_map[_panel_map["lat"].notna() & _panel_map["lon"].notna()].copy()
+_map_years = sorted(_panel_map["year"].unique().tolist())
+print("[startup] Fitting global GBR model for on-click forecasts...")
+_gbr_model, _gbr_panel, _gbr_plan, _gbr_feat = build_global_model()
 print("[startup] Rolling-origin evaluation (GBR)...")
 _ro_results = rolling_origin_eval()
 _ro_summary = eval_summary(_ro_results)
@@ -60,7 +68,8 @@ print("[startup] Done.")
 # App init
 # ---------------------------------------------------------------------------
 ASSETS_DIR = pathlib.Path(__file__).parent / "assets"
-app = dash.Dash(__name__, assets_folder=str(ASSETS_DIR))
+app = dash.Dash(__name__, assets_folder=str(ASSETS_DIR),
+                suppress_callback_exceptions=True)
 app.title = "Вугільна промисловість України — прогнозування"
 
 # ---------------------------------------------------------------------------
@@ -183,68 +192,110 @@ def tab_eda() -> html.Div:
 
 
 # ---------------------------------------------------------------------------
-# Tab 2 — Map
+# Tab 2 — Map (occupation coloring + year slider)
 # ---------------------------------------------------------------------------
 
+_OCC_COLORS = {
+    "occupied": "#c0392b",
+    "free":     "#2980b9",
+    "unknown":  "#95a5a6",
+}
+_OCC_LABELS = {
+    "occupied": "Окупована",
+    "free":     "Вільна",
+    "unknown":  "Невідомо",
+}
+
+
+def build_occupation_map(year: int) -> go.Figure:
+    """Return a Plotly figure for the given year, colored by occupation status."""
+    df = _panel_map[_panel_map["year"] == year].copy()
+
+    fig = go.Figure()
+
+    # Add one trace per status so legend always shows all three
+    for status in ("occupied", "free", "unknown"):
+        sub = df[df["occupied"] == status]
+        fig.add_trace(go.Scattermap(
+            lat=sub["lat"],
+            lon=sub["lon"],
+            mode="markers",
+            marker=dict(size=9, color=_OCC_COLORS[status]),
+            name=_OCC_LABELS[status],
+            text=sub["mine"],
+            customdata=sub[["production_t", "occupied"]].values,
+            hovertemplate=(
+                "<b>%{text}</b><br>"
+                "Видобуток: %{customdata[0]:,.0f} т<br>"
+                "Статус: %{customdata[1]}<br>"
+                "<extra></extra>"
+            ),
+        ))
+
+    fig.update_layout(
+        map_style="open-street-map",
+        map_center={"lat": 48.5, "lon": 37.5},
+        map_zoom=5,
+        height=540,
+        margin=dict(t=10, b=0, l=0, r=0),
+        legend=dict(
+            orientation="h", y=-0.06,
+            title_text="Статус окупованості:",
+        ),
+    )
+    return fig
+
+
 def tab_map() -> html.Div:
-    n_no_coords = _summary["no_coords"]
-    n_total     = _summary["n_mines"]
-
-    n_forecast = int(_map_fc["trend"].isin(["зростання", "спад", "стабільно"]).sum())
-
-    trend_color_map = {
-        "зростання":         "#1e88e5",
-        "спад":              "#e53935",
-        "стабільно":         "#43a047",
-        "не прогнозується":  "#9e9e9e",
-    }
-
-    if len(_map_fc) > 0:
-        df_plot = _map_fc.copy()
-        df_plot["Видобуток (т)"]       = df_plot["production_t"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
-        df_plot["Прогноз 2023 (т)"]    = df_plot["forecast_t"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
-        df_plot["Зміна (%)"]           = df_plot["trend_pct"].map(lambda x: f"{x:+.1f}%" if pd.notna(x) else "—")
-
-        fig_map = px.scatter_map(
-            df_plot,
-            lat="lat", lon="lon",
-            color="trend",
-            color_discrete_map=trend_color_map,
-            hover_name="mine",
-            hover_data={
-                "Видобуток (т)":    True,
-                "Прогноз 2023 (т)": True,
-                "Зміна (%)":        True,
-                "year":             True,
-                "lat":              False,
-                "lon":              False,
-                "trend":            False,
-            },
-            size_max=12,
-            zoom=5,
-            center={"lat": 48.5, "lon": 37.5},
-            title=f"Шахти на карті ({len(df_plot)} з {n_total}; {n_no_coords} без координат)",
-            labels={"trend": "Прогноз", "year": "Останній рік"},
-        )
-        fig_map.update_layout(
-            map_style="open-street-map",
-            height=560,
-            margin=dict(t=50, b=0, l=0, r=0),
-            legend=dict(orientation="h", y=-0.05),
-        )
-    else:
-        fig_map = go.Figure()
-        fig_map.add_annotation(text="Дані карти недоступні", xref="paper", yref="paper",
-                               x=0.5, y=0.5, showarrow=False)
+    n_no_coords  = _summary["no_coords"]
+    n_total      = _summary["n_mines"]
+    default_year = max(_map_years) if _map_years else 2021
 
     return html.Div([
         html.Div(
-            f"На карті показано {len(_map_fc)} шахт. "
-            f"{n_no_coords} без координат — не відображаються. "
-            f"{n_forecast} шахт із прогнозом (вільні, ≥10 років даних).",
+            f"Усього шахт у панелі: {n_total}. "
+            f"Без координат: {n_no_coords} шахт — не відображаються на карті.",
             className="alert-box", style={"margin": "0 0 12px 0"},
         ),
-        dcc.Graph(figure=fig_map, config={"displayModeBar": True}),
+        html.Div([
+            html.Label("Рік:", style={"fontWeight": "bold", "marginRight": "10px"}),
+            dcc.Slider(
+                id="map-year-slider",
+                min=min(_map_years),
+                max=max(_map_years),
+                step=1,
+                value=default_year,
+                marks={y: str(y) for y in _map_years},
+                included=False,
+            ),
+        ], style={"padding": "0 16px 12px 16px"}),
+        dcc.Graph(id="map-graph", figure=build_occupation_map(default_year),
+                  config={"displayModeBar": True}),
+        # Forecast panel — hidden until a mine is clicked
+        html.Div(
+            id="mine-forecast-panel",
+            style={"display": "none", "marginTop": "24px"},
+            children=[
+                html.Div([
+                    html.Span("Прогноз шахти", style={"fontWeight": "bold", "fontSize": "1.05em"}),
+                    html.Button(
+                        "✕ Закрити",
+                        id="mine-forecast-close",
+                        n_clicks=0,
+                        style={
+                            "float": "right", "background": "none", "border": "1px solid #ccc",
+                            "borderRadius": "4px", "cursor": "pointer", "padding": "2px 10px",
+                            "fontSize": "0.9em",
+                        },
+                    ),
+                ], style={"marginBottom": "8px"}),
+                dcc.Loading(
+                    id="mine-forecast-loading",
+                    type="circle",
+                    children=html.Div(id="mine-forecast-content"),
+                ),
+            ],
+        ),
     ], className="tab-content")
 
 
@@ -408,6 +459,155 @@ def render_tab(tab: str) -> html.Div:
     if tab == "tab-forecast":
         return tab_forecast()
     return html.Div("Невідома вкладка")
+
+
+@app.callback(
+    Output("map-graph", "figure"),
+    Input("map-year-slider", "value"),
+)
+def update_map(year: int) -> go.Figure:
+    if year is None:
+        year = max(_map_years) if _map_years else 2021
+    return build_occupation_map(year)
+
+
+@app.callback(
+    Output("mine-forecast-panel", "style"),
+    Output("mine-forecast-content", "children"),
+    Input("map-graph", "clickData"),
+    Input("mine-forecast-close", "n_clicks"),
+    prevent_initial_call=True,
+)
+def handle_mine_click(click_data, _close_clicks):
+    """Show forecast panel on mine click; hide on close button."""
+    hidden = {"display": "none", "marginTop": "24px"}
+    visible = {"display": "block", "marginTop": "24px"}
+
+    if ctx.triggered_id == "mine-forecast-close":
+        return hidden, no_update
+
+    if click_data is None:
+        return hidden, no_update
+
+    # Extract mine name from clickData — Scattermap uses "text" field
+    point = click_data["points"][0]
+    mine_name = point.get("hovertext") or point.get("text") or ""
+    if not mine_name:
+        return hidden, html.Div("Не вдалося визначити шахту.")
+
+    # Look up occupation status from panel (latest year for this mine)
+    mine_key = _norm_mine(mine_name)
+    mine_rows = _gbr_panel[_gbr_panel["mine_key"] == mine_key]
+    if mine_rows.empty:
+        # Fallback: partial match
+        mine_rows = _gbr_panel[_gbr_panel["mine"].str.contains(mine_name, case=False, na=False)]
+
+    if mine_rows.empty:
+        return visible, html.Div(f"Шахту «{mine_name}» не знайдено в панелі.")
+
+    occ = str(mine_rows.sort_values("year").iloc[-1]["occupied"])
+
+    if occ in ("occupied", "unknown"):
+        return visible, html.Div(
+            "Шахта окупована або статус невідомий — прогноз недоступний",
+            style={"padding": "12px", "color": "#c0392b", "fontWeight": "bold"},
+        )
+
+    result = forecast_mine(
+        mine_name=mine_name,
+        gbr=_gbr_model,
+        panel=_gbr_panel,
+        plan=_gbr_plan,
+        feat=_gbr_feat,
+        horizon=5,
+    )
+
+    if "error" in result:
+        return visible, html.Div(
+            f"Недостатньо даних для прогнозу шахти «{mine_name}».",
+            style={"padding": "12px", "color": "#888"},
+        )
+
+    hist         = result["history"]
+    fc           = result["forecast"]
+    display_name = result["mine_name"]
+    warning      = result["warning"]
+
+    # Build figure
+    fig = go.Figure()
+
+    # Shaded confidence band
+    fig.add_trace(go.Scatter(
+        x=list(fc["year"]) + list(fc["year"])[::-1],
+        y=list(fc["upper"]) + list(fc["lower"])[::-1],
+        fill="toself",
+        fillcolor="rgba(230,126,34,0.15)",
+        line=dict(color="rgba(255,255,255,0)"),
+        hoverinfo="skip",
+        showlegend=True,
+        name="Довірчий інтервал (10–90%)",
+    ))
+
+    # Historical actuals
+    fig.add_trace(go.Scatter(
+        x=hist["year"], y=hist["actual"],
+        mode="lines+markers",
+        name="Факт",
+        line=dict(color="#2980b9", width=2),
+        marker=dict(size=6),
+    ))
+
+    # Forecast line — connect to last historical point so lines join
+    boundary_year  = int(hist["year"].iloc[-1])
+    boundary_val   = float(hist["actual"].iloc[-1])
+    fc_x = [boundary_year] + list(fc["year"])
+    fc_y = [boundary_val]  + list(fc["predicted"])
+
+    fig.add_trace(go.Scatter(
+        x=fc_x, y=fc_y,
+        mode="lines+markers",
+        name="Прогноз",
+        line=dict(color="#e67e22", width=2, dash="dash"),
+        marker=dict(size=6, symbol="diamond"),
+    ))
+
+    # Vertical boundary line
+    fig.add_vline(
+        x=boundary_year + 0.5,
+        line_dash="dot", line_color="#555", line_width=1,
+        annotation_text="Межа прогнозу",
+        annotation_position="top",
+    )
+
+    # Annotations
+    annotations = []
+    if boundary_year >= 2021:
+        annotations.append(dict(
+            x=2022, y=1, xref="x", yref="paper",
+            text="2022 — неповний рік (лише січень)",
+            showarrow=False, font=dict(size=10, color="#888"),
+            yanchor="top",
+        ))
+    if warning:
+        annotations.append(dict(
+            x=0.01, y=0.97, xref="paper", yref="paper",
+            text=f"⚠ {warning}",
+            showarrow=False, font=dict(size=11, color="#c0392b"),
+            bgcolor="rgba(255,255,200,0.8)",
+            borderpad=4,
+        ))
+
+    fig.update_layout(
+        title=f"{display_name} | Прогноз на 5 років",
+        xaxis_title="Рік",
+        yaxis_title="Видобуток, т",
+        height=380,
+        margin=dict(t=55, b=50, l=60, r=20),
+        legend=dict(orientation="h", y=-0.18),
+        annotations=annotations,
+    )
+
+    return visible, dcc.Graph(figure=fig, config={"displayModeBar": False})
 
 
 if __name__ == "__main__":
