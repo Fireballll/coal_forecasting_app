@@ -665,15 +665,17 @@ def forecast_mine(
     lag2      = float(prod_hist[-2]) if len(prod_hist) >= 2 else lag1
     roll3_med = float(np.median(prod_hist[-3:]))
 
+    # Start forecast from 2023 — 2022 is January-only (structural break)
+    forecast_start = max(last_year + 1, 2023)
     forecast_rows = []
-    for h in range(1, horizon + 1):
-        forecast_year = last_year + h
+    for h in range(horizon):
+        forecast_year = forecast_start + h
         lag1_diff     = lag1 - lag2
         X = np.array([[lag1, lag2, lag1_diff, roll3_med, roll3_med, occ_code, forecast_year]])
         pred  = float(max(gbr.predict(X)[0], 0.0))
 
-        # Interval widens with sqrt(h) — captures compounding uncertainty
-        spread = base_std * np.sqrt(h)
+        # Interval widens with sqrt(h+1) — captures compounding uncertainty
+        spread = base_std * np.sqrt(h + 1)
         lower  = max(pred - 1.645 * spread, 0.0)   # ~90 % interval one-sided
         upper  = pred + 1.645 * spread
 
@@ -699,4 +701,203 @@ def forecast_mine(
         "mine_name":    display_name,
         "years_of_data": n_years,
         "warning":      warning,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Scenario multipliers — defined once, used at mine and aggregate level
+# ---------------------------------------------------------------------------
+# QUALITATIVE scenarios — not calibrated to external sources.
+# Direction justified by EIA Ukraine 2021→2022 observed trend.
+# Optimistic:  model trend unchanged (no post-war adjustment)
+# Moderate:    gradual wartime decline + stabilization
+# Pessimistic: sharp 2022 drop consistent with EIA, stagnation
+SCENARIO_MULTIPLIERS: dict[str, dict] = {
+    "optimistic":  {},
+    "moderate":    {2022: 0.80, 2023: 0.75, 2024: 0.72, "floor": 0.70},
+    "pessimistic": {2022: 0.59, 2023: 0.52, 2024: 0.50, "floor": 0.48},
+}
+
+
+def _apply_scenario(forecast_df: pd.DataFrame, scenario: str) -> pd.DataFrame:
+    """
+    Apply scenario multiplier to predicted/lower/upper columns.
+    forecast_df must have columns: year, predicted, lower, upper.
+    Returns a copy with adjusted values for years > 2021.
+    Invariant: pessimistic <= moderate <= optimistic for all years
+    (guaranteed because optimistic multiplier = 1.0, moderate < 1.0,
+    pessimistic < moderate for every calendar year).
+    """
+    multipliers = SCENARIO_MULTIPLIERS[scenario]
+    if not multipliers:
+        return forecast_df.copy()
+    floor = multipliers["floor"]
+    df = forecast_df.copy()
+    for i, row in df.iterrows():
+        if row["year"] > 2021:
+            m = multipliers.get(int(row["year"]), floor)
+            df.loc[i, ["predicted", "lower", "upper"]] = (
+                df.loc[i, ["predicted", "lower", "upper"]] * m
+            )
+    return df
+
+
+# ---------------------------------------------------------------------------
+# Per-mine all-scenarios forecast
+# ---------------------------------------------------------------------------
+
+def forecast_mine_all_scenarios(
+    mine_name: str,
+    gbr,
+    panel: pd.DataFrame,
+    plan: pd.DataFrame,
+    feat: pd.DataFrame,
+    horizon: int = 5,
+) -> dict:
+    """
+    Run forecast_mine() then derive three scenario DataFrames via _apply_scenario().
+
+    Returns:
+      "optimistic":    DataFrame[year, predicted, lower, upper]
+      "moderate":      DataFrame[year, predicted, lower, upper]
+      "pessimistic":   DataFrame[year, predicted, lower, upper]
+      "history":       DataFrame[year, actual]
+      "mine_name":     str
+      "years_of_data": int
+      "warning":       str or None
+      "error":         str or None  — set if insufficient data
+    """
+    base = forecast_mine(
+        mine_name=mine_name,
+        gbr=gbr,
+        panel=panel,
+        plan=plan,
+        feat=feat,
+        horizon=horizon,
+    )
+
+    if "error" in base:
+        return {
+            "optimistic": None, "moderate": None, "pessimistic": None,
+            "history": None, "mine_name": mine_name,
+            "years_of_data": 0, "warning": None,
+            "error": base["error"],
+        }
+
+    fc = base["forecast"]
+    return {
+        "optimistic":    _apply_scenario(fc, "optimistic"),
+        "moderate":      _apply_scenario(fc, "moderate"),
+        "pessimistic":   _apply_scenario(fc, "pessimistic"),
+        "history":       base["history"],
+        "mine_name":     base["mine_name"],
+        "years_of_data": base["years_of_data"],
+        "warning":       base["warning"],
+        "error":         None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Ukraine aggregate all-scenarios forecast
+# ---------------------------------------------------------------------------
+
+def forecast_ukraine_all_scenarios(
+    gbr,
+    panel: pd.DataFrame,
+    plan: pd.DataFrame,
+    feat: pd.DataFrame,
+    horizon: int = 5,
+) -> dict:
+    """
+    Aggregate scenario forecast for all free mines in Ukraine.
+
+    Strategy:
+    - Filter panel to mines whose last known occupation == 'free'.
+    - Sum historical actuals 2010-2021 across those mines → history.
+    - For forecast: sum predicted/lower/upper per year across all free
+      mines, then apply _apply_scenario() to the summed values.
+    - Returns same structure as forecast_mine_all_scenarios() plus
+      "n_mines_free": int.
+    """
+    # Free mines: last known occupation per mine
+    last_occ = (
+        panel[(panel["year"] <= 2021)]
+        .sort_values("year")
+        .groupby("mine_key")["occupied"]
+        .last()
+    )
+    free_mines = last_occ[last_occ == "free"].index.tolist()
+    n_mines_free = len(free_mines)
+
+    # Historical aggregate (free mines only, 2010-2021)
+    hist_panel = panel[
+        (panel["mine_key"].isin(free_mines)) &
+        (panel["year"] <= 2021)
+    ].dropna(subset=["production_t"])
+
+    history_df = (
+        hist_panel.groupby("year")["production_t"]
+        .sum()
+        .reset_index()
+        .rename(columns={"production_t": "actual"})
+        .sort_values("year")
+        .reset_index(drop=True)
+    )
+
+    # Per-mine base forecasts anchored to 2021.
+    # Mines whose last known year < 2021 are excluded from the aggregate
+    # because their forecast years would not align with 2022-2026.
+    mine_forecasts = []
+    for mine_key in free_mines:
+        mine_rows = panel[
+            (panel["mine_key"] == mine_key) & (panel["year"] <= 2021)
+        ].dropna(subset=["production_t"])
+        if mine_rows.empty:
+            continue
+        last_year = int(mine_rows["year"].max())
+        if last_year < 2021:
+            continue  # skip — would produce misaligned forecast years
+
+        display = str(mine_rows.sort_values("year").iloc[-1]["mine"])
+        result = forecast_mine(
+            mine_name=display,
+            gbr=gbr,
+            panel=panel,
+            plan=plan,
+            feat=feat,
+            horizon=horizon,
+        )
+        if "error" in result:
+            continue
+        mine_forecasts.append(result["forecast"])
+
+    if not mine_forecasts:
+        return {
+            "optimistic": None, "moderate": None, "pessimistic": None,
+            "history": history_df, "mine_name": "Україна",
+            "years_of_data": len(history_df), "warning": None,
+            "error": "no eligible mines",
+            "n_mines_free": n_mines_free,
+        }
+
+    # Sum across mines per year
+    combined = pd.concat(mine_forecasts, ignore_index=True)
+    base_fc = (
+        combined.groupby("year")[["predicted", "lower", "upper"]]
+        .sum()
+        .reset_index()
+        .sort_values("year")
+        .reset_index(drop=True)
+    )
+
+    return {
+        "optimistic":    _apply_scenario(base_fc, "optimistic"),
+        "moderate":      _apply_scenario(base_fc, "moderate"),
+        "pessimistic":   _apply_scenario(base_fc, "pessimistic"),
+        "history":       history_df,
+        "mine_name":     "Україна (підконтрольні шахти)",
+        "years_of_data": len(history_df),
+        "warning":       None,
+        "error":         None,
+        "n_mines_free":  n_mines_free,
     }

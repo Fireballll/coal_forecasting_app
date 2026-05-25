@@ -27,6 +27,7 @@ from coalforecast.core.forecasting import (
     rolling_origin_eval, eval_summary, naive_eval,
     hierarchical_comparison, scenario_forecast,
     build_global_model, forecast_mine,
+    forecast_mine_all_scenarios, forecast_ukraine_all_scenarios,
 )
 
 # ---------------------------------------------------------------------------
@@ -52,6 +53,11 @@ _panel_map = _panel_map[_panel_map["lat"].notna() & _panel_map["lon"].notna()].c
 _map_years = sorted(_panel_map["year"].unique().tolist())
 print("[startup] Fitting global GBR model for on-click forecasts...")
 _gbr_model, _gbr_panel, _gbr_plan, _gbr_feat = build_global_model()
+print("[startup] Ukraine aggregate scenario forecast...")
+_ukraine_scen = forecast_ukraine_all_scenarios(
+    _gbr_model, _gbr_panel, _gbr_plan, _gbr_feat, horizon=8
+)
+print(f"[startup] n_mines_free = {_ukraine_scen['n_mines_free']}")
 print("[startup] Rolling-origin evaluation (GBR)...")
 _ro_results = rolling_origin_eval()
 _ro_summary = eval_summary(_ro_results)
@@ -355,35 +361,95 @@ def tab_forecast() -> html.Div:
         {"Метод": "Top-down (агрег. × частки)", "MASE (аг. рівень)": f"{_hier.get('top_down', float('nan')):.4f}"},
     ]
 
-    # Scenario forecast aggregate
-    scen_agg = (
-        _scenario.groupby("forecast_year")["forecast_t"]
-        .sum()
-        .reset_index()
-    )
+    # --- Ukraine three-scenario aggregate chart ---
+    u = _ukraine_scen
+    u_hist  = u["history"]
+    u_opt   = u["optimistic"]
+    u_mod   = u["moderate"]
+    u_pess  = u["pessimistic"]
+    n_free  = u["n_mines_free"]
+    u_boundary_val = float(u_hist["actual"].iloc[-1])
+    u_boundary_year = int(u_hist["year"].iloc[-1])
+    u_last_fc_year  = int(u_opt["year"].iloc[-1])
+
     fig_scen = go.Figure()
-    # Historical
+
+    # Shaded band between optimistic upper and pessimistic lower
     fig_scen.add_trace(go.Scatter(
-        x=_totals["year"], y=_totals["total_t"] / 1e6,
-        name="Факт (Мт)", mode="lines+markers",
-        line=dict(color="#1a237e", width=2),
+        x=list(u_opt["year"]) + list(u_pess["year"])[::-1],
+        y=list(u_opt["upper"] / 1e6) + list(u_pess["lower"][::-1] / 1e6),
+        fill="toself",
+        fillcolor="rgba(189,195,199,0.10)",
+        line=dict(color="rgba(0,0,0,0)"),
+        hoverinfo="skip", showlegend=False,
     ))
-    # Forecast
+
+    # Historical actuals (free mines only)
     fig_scen.add_trace(go.Scatter(
-        x=scen_agg["forecast_year"], y=scen_agg["forecast_t"] / 1e6,
-        name="Прогноз (Мт)", mode="lines+markers",
-        line=dict(color="#43a047", width=2, dash="dash"),
-        marker=dict(symbol="diamond"),
+        x=u_hist["year"], y=u_hist["actual"] / 1e6,
+        mode="lines+markers", name="Факт (вільні шахти, Мт)",
+        line=dict(color="#2980b9", width=2), marker=dict(size=6),
     ))
-    fig_scen.add_vrect(x0=2021.5, x1=2022.5,
-        fillcolor="rgba(244,67,54,0.1)", line_width=0,
-        annotation_text="2022 — структурний розрив", annotation_position="top left")
+
+    # Three scenario lines
+    _ukr_scenarios = [
+        (u_opt,  "#27ae60", "dot",     "Оптимістичний (без поправки)"),
+        (u_mod,  "#e67e22", "dash",    "Помірний (воєнне уповільнення)"),
+        (u_pess, "#c0392b", "dashdot", "Песимістичний (різкий спад)"),
+    ]
+    for _fc, _col, _dash, _label in _ukr_scenarios:
+        fig_scen.add_trace(go.Scatter(
+            x=[u_boundary_year] + list(_fc["year"]),
+            y=[u_boundary_val / 1e6] + list(_fc["predicted"] / 1e6),
+            mode="lines+markers", name=_label,
+            line=dict(color=_col, width=2, dash=_dash),
+            marker=dict(size=5),
+        ))
+
+    fig_scen.add_vline(x=2021.5, line_dash="dot", line_color="#7f8c8d", line_width=1)
     fig_scen.update_layout(
-        title="Сценарний прогноз (2023–2027), Мт",
+        title="Україна (підконтрольні шахти) | Сценарний прогноз",
         xaxis_title="Рік", yaxis_title="млн т",
-        height=340, margin=dict(t=60, b=40, l=50, r=20),
-        legend=dict(orientation="h", y=1.12),
+        xaxis=dict(tickmode="linear", dtick=1),
+        height=400,
+        margin=dict(t=60, b=60, l=55, r=20),
+        legend=dict(orientation="h", y=-0.20),
+        annotations=[
+            dict(
+                x=0.01, y=0.99, xref="paper", yref="paper",
+                text=(
+                    "⚠ Дані після січня 2022 — державна таємниця.<br>"
+                    "Прогноз має виключно сценарний характер."
+                ),
+                showarrow=False, font=dict(size=10, color="#c0392b"),
+                align="left", bgcolor="rgba(255,255,255,0.8)", yanchor="top",
+            ),
+            dict(
+                x=0.01, y=0.87, xref="paper", yref="paper",
+                text="2022 у панелі — лише січень",
+                showarrow=False, font=dict(size=9, color="#7f8c8d"),
+                align="left", yanchor="top",
+            ),
+            dict(
+                x=0.99, y=0.99, xref="paper", yref="paper",
+                text=f"Прогноз по {n_free} вільних шахтах",
+                showarrow=False, font=dict(size=10, color="#2c3e50"),
+                align="right", xanchor="right", yanchor="top",
+            ),
+        ],
     )
+
+    # Summary table
+    scen_table_rows = []
+    for yr, row_opt, row_mod, row_pess in zip(
+        u_opt["year"], u_opt["predicted"], u_mod["predicted"], u_pess["predicted"]
+    ):
+        scen_table_rows.append({
+            "Рік": int(yr),
+            "Оптимістичний (млн т)": round(float(row_opt) / 1e6, 2),
+            "Помірний (млн т)":      round(float(row_mod) / 1e6, 2),
+            "Песимістичний (млн т)": round(float(row_pess) / 1e6, 2),
+        })
 
     return html.Div([
         section("Точність моделі (rolling-origin, виключено 2022)",
@@ -405,13 +471,32 @@ def tab_forecast() -> html.Div:
                             "padding": "8px 14px"},
             ),
         ),
-        section("Сценарний прогноз на 2023–2027",
+        section("Сценарний прогноз України (підконтрольні шахти)",
             html.P(
-                "Прогноз будується на даних 2010–2021. "
-                "2022 рік виключено як структурний розрив.",
+                f"Прогноз побудовано на даних 2010–2021 по {n_free} вільних шахтах. "
+                "2022 рік — лише січень, виключено як структурний розрив.",
                 style={"fontSize": "0.88em", "color": "#555", "margin": "0 0 8px 0"},
             ),
             dcc.Graph(figure=fig_scen, config={"displayModeBar": False}),
+            html.Div("Зведена таблиця (млн т):",
+                     style={"fontWeight": "bold", "fontSize": "0.9em",
+                            "margin": "16px 0 6px 0"}),
+            dash_table.DataTable(
+                data=scen_table_rows,
+                columns=[{"name": k, "id": k} for k in scen_table_rows[0].keys()],
+                style_header={"backgroundColor": "#1a237e", "color": "#fff",
+                              "fontWeight": "bold", "fontSize": "0.83em"},
+                style_cell={"textAlign": "center", "fontSize": "0.83em",
+                            "padding": "6px 12px"},
+                style_data_conditional=[
+                    {"if": {"column_id": "Оптимістичний (млн т)"},
+                     "color": "#27ae60"},
+                    {"if": {"column_id": "Помірний (млн т)"},
+                     "color": "#e67e22"},
+                    {"if": {"column_id": "Песимістичний (млн т)"},
+                     "color": "#c0392b"},
+                ],
+            ),
         ),
     ], className="tab-content")
 
@@ -509,43 +594,47 @@ def handle_mine_click(click_data, _close_clicks):
 
     if occ in ("occupied", "unknown"):
         return visible, html.Div(
-            "Шахта окупована або статус невідомий — прогноз недоступний",
+            "Шахта окупована або статус невідомий — прогноз недоступний.",
             style={"padding": "12px", "color": "#c0392b", "fontWeight": "bold"},
         )
 
-    result = forecast_mine(
+    result = forecast_mine_all_scenarios(
         mine_name=mine_name,
         gbr=_gbr_model,
         panel=_gbr_panel,
         plan=_gbr_plan,
         feat=_gbr_feat,
-        horizon=5,
+        horizon=8,
     )
 
-    if "error" in result:
+    if result.get("error"):
         return visible, html.Div(
             f"Недостатньо даних для прогнозу шахти «{mine_name}».",
             style={"padding": "12px", "color": "#888"},
         )
 
     hist         = result["history"]
-    fc           = result["forecast"]
     display_name = result["mine_name"]
     warning      = result["warning"]
+    fc_opt       = result["optimistic"]
+    fc_mod       = result["moderate"]
+    fc_pess      = result["pessimistic"]
 
-    # Build figure
+    boundary_year = int(hist["year"].iloc[-1])
+    boundary_val  = float(hist["actual"].iloc[-1])
+    last_fc_year  = int(fc_opt["year"].iloc[-1])
+
     fig = go.Figure()
 
-    # Shaded confidence band
+    # Shaded band: fill between optimistic upper and pessimistic lower
     fig.add_trace(go.Scatter(
-        x=list(fc["year"]) + list(fc["year"])[::-1],
-        y=list(fc["upper"]) + list(fc["lower"])[::-1],
+        x=list(fc_opt["year"]) + list(fc_pess["year"])[::-1],
+        y=list(fc_opt["upper"]) + list(fc_pess["lower"])[::-1],
         fill="toself",
-        fillcolor="rgba(230,126,34,0.15)",
-        line=dict(color="rgba(255,255,255,0)"),
+        fillcolor="rgba(189,195,199,0.10)",
+        line=dict(color="rgba(0,0,0,0)"),
         hoverinfo="skip",
-        showlegend=True,
-        name="Довірчий інтервал (10–90%)",
+        showlegend=False,
     ))
 
     # Historical actuals
@@ -557,52 +646,61 @@ def handle_mine_click(click_data, _close_clicks):
         marker=dict(size=6),
     ))
 
-    # Forecast line — connect to last historical point so lines join
-    boundary_year  = int(hist["year"].iloc[-1])
-    boundary_val   = float(hist["actual"].iloc[-1])
-    fc_x = [boundary_year] + list(fc["year"])
-    fc_y = [boundary_val]  + list(fc["predicted"])
+    # Three scenario lines — each connected from last historical point
+    _scenarios = [
+        ("optimistic",  fc_opt,  "#27ae60", "dot",     "Оптимістичний (без поправки)"),
+        ("moderate",    fc_mod,  "#e67e22", "dash",    "Помірний (воєнне уповільнення)"),
+        ("pessimistic", fc_pess, "#c0392b", "dashdot", "Песимістичний (різкий спад)"),
+    ]
+    for _sc, _fc, _col, _dash, _label in _scenarios:
+        x_vals = [boundary_year] + list(_fc["year"])
+        y_vals = [boundary_val]  + list(_fc["predicted"])
+        fig.add_trace(go.Scatter(
+            x=x_vals, y=y_vals,
+            mode="lines+markers",
+            name=_label,
+            line=dict(color=_col, width=2, dash=_dash),
+            marker=dict(size=5),
+        ))
 
-    fig.add_trace(go.Scatter(
-        x=fc_x, y=fc_y,
-        mode="lines+markers",
-        name="Прогноз",
-        line=dict(color="#e67e22", width=2, dash="dash"),
-        marker=dict(size=6, symbol="diamond"),
-    ))
-
-    # Vertical boundary line
+    # Vertical boundary
     fig.add_vline(
-        x=boundary_year + 0.5,
-        line_dash="dot", line_color="#555", line_width=1,
-        annotation_text="Межа прогнозу",
-        annotation_position="top",
+        x=2021.5, line_dash="dot", line_color="#7f8c8d", line_width=1,
     )
 
-    # Annotations
-    annotations = []
-    if boundary_year >= 2021:
-        annotations.append(dict(
-            x=2022, y=1, xref="x", yref="paper",
-            text="2022 — неповний рік (лише січень)",
-            showarrow=False, font=dict(size=10, color="#888"),
+    annotations = [
+        dict(
+            x=0.01, y=0.99, xref="paper", yref="paper",
+            text=(
+                "⚠ Дані після січня 2022 — державна таємниця.<br>"
+                "Прогноз має виключно сценарний характер."
+            ),
+            showarrow=False, font=dict(size=10, color="#c0392b"),
+            align="left", bgcolor="rgba(255,255,255,0.8)",
             yanchor="top",
-        ))
+        ),
+        dict(
+            x=0.01, y=0.87, xref="paper", yref="paper",
+            text="2022 у панелі — лише січень",
+            showarrow=False, font=dict(size=9, color="#7f8c8d"),
+            align="left", yanchor="top",
+        ),
+    ]
     if warning:
         annotations.append(dict(
-            x=0.01, y=0.97, xref="paper", yref="paper",
+            x=0.01, y=0.78, xref="paper", yref="paper",
             text=f"⚠ {warning}",
-            showarrow=False, font=dict(size=11, color="#c0392b"),
-            bgcolor="rgba(255,255,200,0.8)",
-            borderpad=4,
+            showarrow=False, font=dict(size=10, color="#e67e22"),
+            align="left", yanchor="top",
         ))
 
     fig.update_layout(
-        title=f"{display_name} | Прогноз на 5 років",
+        title=f"{display_name} | Сценарний прогноз 2022–{last_fc_year}",
         xaxis_title="Рік",
         yaxis_title="Видобуток, т",
-        height=380,
-        margin=dict(t=55, b=50, l=60, r=20),
+        xaxis=dict(tickmode="linear", dtick=1),
+        height=420,
+        margin=dict(t=55, b=60, l=60, r=20),
         legend=dict(orientation="h", y=-0.18),
         annotations=annotations,
     )
