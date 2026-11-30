@@ -408,9 +408,9 @@ def tab_forecast() -> html.Div:
 
     fig_scen.add_vline(x=2021.5, line_dash="dot", line_color="#7f8c8d", line_width=1)
     fig_scen.update_layout(
-        title="Україна (підконтрольні шахти) | Сценарний прогноз",
+        title=f"Україна (підконтрольні шахти) | Сценарний прогноз до {u_last_fc_year} р.",
         xaxis_title="Рік", yaxis_title="млн т",
-        xaxis=dict(tickmode="linear", dtick=1),
+        xaxis=dict(tickmode="linear", dtick=1, range=[2009.5, u_last_fc_year + 0.5]),
         height=400,
         margin=dict(t=60, b=60, l=55, r=20),
         legend=dict(orientation="h", y=-0.20),
@@ -474,6 +474,7 @@ def tab_forecast() -> html.Div:
         section("Сценарний прогноз України (підконтрольні шахти)",
             html.P(
                 f"Прогноз побудовано на даних 2010–2021 по {n_free} вільних шахтах. "
+                f"Горизонт: 2023–{u_last_fc_year}. "
                 "2022 рік — лише січень, виключено як структурний розрив.",
                 style={"fontSize": "0.88em", "color": "#555", "margin": "0 0 8px 0"},
             ),
@@ -698,7 +699,7 @@ def handle_mine_click(click_data, _close_clicks):
         title=f"{display_name} | Сценарний прогноз 2022–{last_fc_year}",
         xaxis_title="Рік",
         yaxis_title="Видобуток, т",
-        xaxis=dict(tickmode="linear", dtick=1),
+        xaxis=dict(tickmode="linear", dtick=1, range=[2009.5, last_fc_year + 0.5]),
         height=420,
         margin=dict(t=55, b=60, l=60, r=20),
         legend=dict(orientation="h", y=-0.18),

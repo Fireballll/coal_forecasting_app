@@ -1,0 +1,230 @@
+<mxfile host="Electron" modified="2026-05-25T00:00:00.000Z" agent="Claude Code" version="21.0.0">
+  <diagram name="Architecture" id="coal-arch">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- ================================================================ -->
+        <!-- TITLE -->
+        <!-- ================================================================ -->
+        <mxCell id="title" value="Coal Forecasting App — Module Architecture" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=18;fontStyle=1;fontColor=#1a237e;" vertex="1" parent="1">
+          <mxGeometry x="300" y="30" width="900" height="40" as="geometry" />
+        </mxCell>
+
+        <!-- ================================================================ -->
+        <!-- LAYER LABELS (swimlane backgrounds) -->
+        <!-- ================================================================ -->
+
+        <!-- Entry Point layer -->
+        <mxCell id="layer-entry" value="Entry Point" style="swimlane;startSize=30;fillColor=#e8eaf6;strokeColor=#3949ab;fontColor=#1a237e;fontStyle=1;fontSize=12;horizontal=0;" vertex="1" parent="1">
+          <mxGeometry x="60" y="100" width="120" height="120" as="geometry" />
+        </mxCell>
+
+        <!-- Data Sources layer -->
+        <mxCell id="layer-data" value="Data Sources" style="swimlane;startSize=30;fillColor=#e0f2f1;strokeColor=#00897b;fontColor=#00695c;fontStyle=1;fontSize=12;horizontal=0;" vertex="1" parent="1">
+          <mxGeometry x="60" y="260" width="120" height="300" as="geometry" />
+        </mxCell>
+
+        <!-- Core layer -->
+        <mxCell id="layer-core" value="coalforecast/core  (domain logic — no Dash/Plotly)" style="swimlane;startSize=30;fillColor=#fff8e1;strokeColor=#f9a825;fontColor=#f57f17;fontStyle=1;fontSize=12;horizontal=0;" vertex="1" parent="1">
+          <mxGeometry x="60" y="600" width="120" height="380" as="geometry" />
+        </mxCell>
+
+        <!-- UI layer -->
+        <mxCell id="layer-ui" value="coalforecast/ui  (Dash presentation only)" style="swimlane;startSize=30;fillColor=#fce4ec;strokeColor=#e91e63;fontColor=#880e4f;fontStyle=1;fontSize=12;horizontal=0;" vertex="1" parent="1">
+          <mxGeometry x="60" y="1020" width="120" height="260" as="geometry" />
+        </mxCell>
+
+        <!-- ================================================================ -->
+        <!-- ENTRY POINT -->
+        <!-- ================================================================ -->
+        <mxCell id="app-root" value="&lt;b&gt;app.py&lt;/b&gt;&lt;br/&gt;Root entry point&lt;br/&gt;python app.py → port 8050" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#c5cae9;strokeColor=#3949ab;fontColor=#1a237e;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="260" y="120" width="220" height="70" as="geometry" />
+        </mxCell>
+
+        <!-- ================================================================ -->
+        <!-- DATA SOURCES -->
+        <!-- ================================================================ -->
+        <mxCell id="ds-main" value="&lt;b&gt;Main Excel&lt;/b&gt;&lt;br/&gt;uk_vydobutok…xlsx&lt;br/&gt;Sheets: Дані_TS · Дані · шахти+координати" style="shape=cylinder3;whiteSpace=wrap;html=1;fillColor=#b2dfdb;strokeColor=#00897b;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="240" y="275" width="200" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ds-eia" value="&lt;b&gt;EIA Excel&lt;/b&gt;&lt;br/&gt;t1.xlsx&lt;br/&gt;Ukraine production 1999–2023 (million short tons)" style="shape=cylinder3;whiteSpace=wrap;html=1;fillColor=#b2dfdb;strokeColor=#00897b;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="500" y="275" width="200" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ds-wdi" value="&lt;b&gt;WDI Excel&lt;/b&gt;&lt;br/&gt;data_2_0.xlsx&lt;br/&gt;World Development Indicators (Ukraine slice)" style="shape=cylinder3;whiteSpace=wrap;html=1;fillColor=#b2dfdb;strokeColor=#00897b;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="760" y="275" width="200" height="70" as="geometry" />
+        </mxCell>
+
+        <!-- ================================================================ -->
+        <!-- CORE: data_loader -->
+        <!-- ================================================================ -->
+        <mxCell id="core-loader" value="&lt;b&gt;core/data_loader.py&lt;/b&gt;&lt;br/&gt;&lt;hr/&gt;load_ts() → Дані_TS DataFrame&lt;br/&gt;load_dani() → Дані DataFrame&lt;br/&gt;load_coords() → шахти+координати&lt;br/&gt;load_eia() → EIA series&lt;br/&gt;load_wdi_ukraine() → WDI slice&lt;br/&gt;&lt;hr/&gt;&lt;i&gt;No cleaning. Canonical column names only.&lt;/i&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff9c4;strokeColor=#f9a825;fontSize=10;align=left;spacingLeft=8;" vertex="1" parent="1">
+          <mxGeometry x="240" y="420" width="260" height="130" as="geometry" />
+        </mxCell>
+
+        <!-- ================================================================ -->
+        <!-- CORE: data_cleaning -->
+        <!-- ================================================================ -->
+        <mxCell id="core-cleaning" value="&lt;b&gt;core/data_cleaning.py&lt;/b&gt;&lt;br/&gt;&lt;hr/&gt;normalise_occupation(raw) → occupied/free/unknown&lt;br/&gt;normalise_mine_name(s) → mine_key&lt;br/&gt;clean_ts() → cleaned Дані_TS&lt;br/&gt;clean_dani() → cleaned Дані&lt;br/&gt;build_panel() → merged panel (TS + coords + occ)&lt;br/&gt;annual_plan() → plan tonnes per mine-year&lt;br/&gt;&lt;hr/&gt;&lt;i&gt;Reads from data_loader. No Dash/Plotly.&lt;/i&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff9c4;strokeColor=#f9a825;fontSize=10;align=left;spacingLeft=8;" vertex="1" parent="1">
+          <mxGeometry x="560" y="420" width="300" height="145" as="geometry" />
+        </mxCell>
+
+        <!-- ================================================================ -->
+        <!-- CORE: eda -->
+        <!-- ================================================================ -->
+        <mxCell id="core-eda" value="&lt;b&gt;core/eda.py&lt;/b&gt;&lt;br/&gt;&lt;hr/&gt;panel_summary() → dict (n_mines, years, no_coords, occupation)&lt;br/&gt;cross_sheet_consistency() → Дані vs Дані_TS per year&lt;br/&gt;max_discrepancy() → dict (max_abs_t, year)&lt;br/&gt;eia_compatibility_verdict() → dict (compatible, verdict)&lt;br/&gt;history_summary() → dict (median_years, n_ge_10_years)&lt;br/&gt;annual_totals() → panel totals by year&lt;br/&gt;annual_totals_with_eia() → panel + EIA merged&lt;br/&gt;map_forecast_data(min_years) → mines eligible for forecast&lt;br/&gt;&lt;hr/&gt;&lt;i&gt;Reads from data_cleaning + data_loader. Returns dicts/DataFrames.&lt;/i&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff9c4;strokeColor=#f9a825;fontSize=10;align=left;spacingLeft=8;" vertex="1" parent="1">
+          <mxGeometry x="240" y="620" width="330" height="185" as="geometry" />
+        </mxCell>
+
+        <!-- ================================================================ -->
+        <!-- CORE: forecasting -->
+        <!-- ================================================================ -->
+        <mxCell id="core-forecast" value="&lt;b&gt;core/forecasting.py&lt;/b&gt;&lt;br/&gt;&lt;hr/&gt;mase(y_true, y_pred, y_train) → float&lt;br/&gt;naive_eval() → per-mine MASE DataFrame&lt;br/&gt;build_global_model() → (GBR, panel, plan, features)&lt;br/&gt;rolling_origin_eval() → expanding-window test 2017–2021&lt;br/&gt;eval_summary(results) → dict (mean_mase, regression_flag)&lt;br/&gt;hierarchical_comparison() → dict (direct_gb, bottom_up, top_down)&lt;br/&gt;forecast_mine(mine, gbr, …) → history + forecast DataFrame&lt;br/&gt;forecast_mine_all_scenarios(…) → optimistic/moderate/pessimistic&lt;br/&gt;forecast_ukraine_all_scenarios(…) → aggregate 3-scenario forecast&lt;br/&gt;scenario_forecast() → scenario comparison dict&lt;br/&gt;&lt;hr/&gt;&lt;i&gt;sklearn GBR. Rolling-origin only. 2022 excluded.&lt;/i&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff9c4;strokeColor=#f9a825;fontSize=10;align=left;spacingLeft=8;" vertex="1" parent="1">
+          <mxGeometry x="620" y="620" width="360" height="210" as="geometry" />
+        </mxCell>
+
+        <!-- ================================================================ -->
+        <!-- UI: app.py -->
+        <!-- ================================================================ -->
+        <mxCell id="ui-app" value="&lt;b&gt;ui/app.py&lt;/b&gt;  — Dash application&lt;br/&gt;&lt;hr/&gt;&lt;b&gt;Startup (cached):&lt;/b&gt; panel_summary · cross_sheet_consistency · eia_compatibility_verdict · history_summary · annual_totals_with_eia · map_forecast_data · build_panel · build_global_model · forecast_ukraine_all_scenarios · rolling_origin_eval · naive_eval · hierarchical_comparison · scenario_forecast&lt;br/&gt;&lt;hr/&gt;&lt;b&gt;Layout:&lt;/b&gt; KPI row (5 cards) + 3 Tabs&lt;br/&gt;&lt;b&gt;Tab 1 EDA:&lt;/b&gt; annual totals chart (panel vs EIA) · occupation pie · cross-sheet table · EIA verdict&lt;br/&gt;&lt;b&gt;Tab 2 Map:&lt;/b&gt; Scattermap by year-slider · occupation color · click → per-mine 3-scenario forecast panel&lt;br/&gt;&lt;b&gt;Tab 3 Forecast:&lt;/b&gt; MASE bar chart (GBR vs naive) · hierarchical comparison table · Ukraine 3-scenario chart + summary table&lt;br/&gt;&lt;hr/&gt;&lt;b&gt;Callbacks:&lt;/b&gt; render_tab · update_map · handle_mine_click" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fce4ec;strokeColor=#e91e63;fontColor=#880e4f;fontSize=10;align=left;spacingLeft=8;" vertex="1" parent="1">
+          <mxGeometry x="240" y="860" width="760" height="240" as="geometry" />
+        </mxCell>
+
+        <!-- ================================================================ -->
+        <!-- ASSETS -->
+        <!-- ================================================================ -->
+        <mxCell id="assets" value="&lt;b&gt;ui/assets/&lt;/b&gt;&lt;br/&gt;CSS styles&lt;br/&gt;(kpi-card, section-title,&lt;br/&gt;ok-box, alert-box, …)" style="shape=folder;whiteSpace=wrap;html=1;fillColor=#f3e5f5;strokeColor=#8e24aa;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="1060" y="900" width="160" height="90" as="geometry" />
+        </mxCell>
+
+        <!-- ================================================================ -->
+        <!-- EDGES — Data Sources → data_loader -->
+        <!-- ================================================================ -->
+        <mxCell id="e-main-loader" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#00897b;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.3;entryY=0;entryDx=0;entryDy=0;" edge="1" source="ds-main" target="core-loader" parent="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-eia-loader" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#00897b;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" source="ds-eia" target="core-loader" parent="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-wdi-loader" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#00897b;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.7;entryY=0;entryDx=0;entryDy=0;" edge="1" source="ds-wdi" target="core-loader" parent="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- data_loader → data_cleaning -->
+        <mxCell id="e-loader-cleaning" value="load_ts · load_dani · load_coords" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#f9a825;fontSize=9;" edge="1" source="core-loader" target="core-cleaning" parent="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- data_loader → eda (direct for EIA/WDI) -->
+        <mxCell id="e-loader-eda" value="load_eia · load_wdi_ukraine" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#f9a825;fontSize=9;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0;entryY=0;entryDx=0;entryDy=0;" edge="1" source="core-loader" target="core-eda" parent="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- data_cleaning → eda -->
+        <mxCell id="e-cleaning-eda" value="clean_ts · clean_dani · build_panel" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#f9a825;fontSize=9;exitX=0.3;exitY=1;exitDx=0;exitDy=0;entryX=0.7;entryY=0;entryDx=0;entryDy=0;" edge="1" source="core-cleaning" target="core-eda" parent="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- data_cleaning → forecasting -->
+        <mxCell id="e-cleaning-forecast" value="build_panel · annual_plan" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#f9a825;fontSize=9;exitX=0.8;exitY=1;exitDx=0;exitDy=0;entryX=0.2;entryY=0;entryDx=0;entryDy=0;" edge="1" source="core-cleaning" target="core-forecast" parent="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- eda → UI -->
+        <mxCell id="e-eda-ui" value="panel_summary · cross_sheet_consistency · max_discrepancy&lt;br/&gt;eia_compatibility_verdict · history_summary · annual_totals_with_eia · map_forecast_data" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#e91e63;fontSize=9;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.25;entryY=0;entryDx=0;entryDy=0;" edge="1" source="core-eda" target="ui-app" parent="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- forecasting → UI -->
+        <mxCell id="e-forecast-ui" value="build_global_model · rolling_origin_eval · eval_summary · naive_eval&lt;br/&gt;hierarchical_comparison · scenario_forecast · forecast_mine_all_scenarios · forecast_ukraine_all_scenarios" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#e91e63;fontSize=9;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.75;entryY=0;entryDx=0;entryDy=0;" edge="1" source="core-forecast" target="ui-app" parent="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- cleaning → UI (normalise_mine_name used in callback) -->
+        <mxCell id="e-cleaning-ui" value="normalise_mine_name · build_panel" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#e91e63;strokeDashArray=4;fontSize=9;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0;entryDx=0;entryDy=0;" edge="1" source="core-cleaning" target="ui-app" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1060" y="492" />
+              <mxPoint x="1060" y="860" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- root app.py → ui/app.py -->
+        <mxCell id="e-root-ui" value="imports app" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#3949ab;fontSize=9;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" source="app-root" target="ui-app" parent="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- assets → UI -->
+        <mxCell id="e-assets-ui" value="CSS" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#8e24aa;fontSize=9;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="assets" target="ui-app" parent="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ================================================================ -->
+        <!-- LEGEND -->
+        <!-- ================================================================ -->
+        <mxCell id="legend-box" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bdbdbd;" vertex="1" parent="1">
+          <mxGeometry x="1060" y="420" width="200" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="legend-title" value="&lt;b&gt;Legend&lt;/b&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="1110" y="428" width="100" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="leg1" value="" style="rounded=1;fillColor=#b2dfdb;strokeColor=#00897b;" vertex="1" parent="1">
+          <mxGeometry x="1075" y="458" width="20" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="leg1t" value="Data source (Excel)" style="text;html=1;strokeColor=none;fillColor=none;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="1102" y="456" width="140" height="18" as="geometry" />
+        </mxCell>
+        <mxCell id="leg2" value="" style="rounded=1;fillColor=#fff9c4;strokeColor=#f9a825;" vertex="1" parent="1">
+          <mxGeometry x="1075" y="484" width="20" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="leg2t" value="Core domain module" style="text;html=1;strokeColor=none;fillColor=none;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="1102" y="482" width="140" height="18" as="geometry" />
+        </mxCell>
+        <mxCell id="leg3" value="" style="rounded=1;fillColor=#fce4ec;strokeColor=#e91e63;" vertex="1" parent="1">
+          <mxGeometry x="1075" y="510" width="20" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="leg3t" value="UI layer (Dash)" style="text;html=1;strokeColor=none;fillColor=none;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="1102" y="508" width="140" height="18" as="geometry" />
+        </mxCell>
+        <mxCell id="leg4" value="" style="rounded=1;fillColor=#c5cae9;strokeColor=#3949ab;" vertex="1" parent="1">
+          <mxGeometry x="1075" y="536" width="20" height="14" as="geometry" />
+        </mxCell>
+        <mxCell id="leg4t" value="Entry point (app.py)" style="text;html=1;strokeColor=none;fillColor=none;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="1102" y="534" width="140" height="18" as="geometry" />
+        </mxCell>
+        <mxCell id="leg5-line" value="" style="edgeStyle=none;html=1;strokeColor=#f9a825;endArrow=block;endFill=1;" edge="1" parent="1">
+          <mxGeometry x="1075" y="562" width="20" height="14" as="geometry">
+            <mxPoint x="1075" y="562" as="sourcePoint" />
+            <mxPoint x="1095" y="562" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="leg5t" value="Core dependency" style="text;html=1;strokeColor=none;fillColor=none;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="1102" y="554" width="140" height="18" as="geometry" />
+        </mxCell>
+        <mxCell id="leg6-line" value="" style="edgeStyle=none;html=1;strokeColor=#e91e63;endArrow=block;endFill=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1075" y="584" as="sourcePoint" />
+            <mxPoint x="1095" y="584" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="leg6t" value="UI import" style="text;html=1;strokeColor=none;fillColor=none;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="1102" y="576" width="140" height="18" as="geometry" />
+        </mxCell>
+        <mxCell id="leg7-line" value="" style="edgeStyle=none;html=1;strokeColor=#e91e63;strokeDashArray=4;endArrow=block;endFill=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1075" y="606" as="sourcePoint" />
+            <mxPoint x="1095" y="606" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="leg7t" value="UI import (callback)" style="text;html=1;strokeColor=none;fillColor=none;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="1102" y="598" width="140" height="18" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
